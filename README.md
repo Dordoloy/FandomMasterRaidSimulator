@@ -23,7 +23,7 @@ Ces versions ne sont pas signées ni, pour macOS, notariées : Windows ou macOS 
 
 ## APK Android
 
-Avec Flutter et le SDK Android installés, lancez `./build_apk.sh`. Comme pour Otagami, le script récupère les dépendances, compile en mode release et copie `FandomasterRaidSimulator.apk` à la racine du projet. La compilation utilise la clé de débogage configurée dans le projet.
+Avec Flutter et le SDK Android installés, lancez `./build_apk.sh`. Le script récupère les dépendances, compile en mode release et copie `FandomasterRaidSimulator.apk` à la racine du projet. La compilation utilise la clé de débogage configurée dans le projet.
 
 ## Installer sur iPhone
 
