@@ -1,0 +1,38 @@
+name: Versions ordinateur
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: macos-15
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.5'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ${{ matrix.platform }} --release
+      - name: Préparer l'archive Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath Fandomaster-Windows.zip
+      - name: Préparer l'archive macOS
+        if: matrix.platform == 'macos'
+        run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/fandomaster_raid_simulator.app Fandomaster-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fandomaster-${{ matrix.platform }}
+          path: Fandomaster-*.zip
+          if-no-files-found: error

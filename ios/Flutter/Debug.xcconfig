@@ -1,0 +1,8 @@
+#include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"
+#include "Generated.xcconfig"
+
+// Flutter ships an arm64 simulator slice, including on arm64e hosts.
+RAID_SIMULATOR_ARCH_arm64 = arm64
+RAID_SIMULATOR_ARCH_arm64e = arm64
+RAID_SIMULATOR_ARCH_x86_64 = x86_64
+ARCHS[sdk=iphonesimulator*] = $(RAID_SIMULATOR_ARCH_$(NATIVE_ARCH_ACTUAL))
