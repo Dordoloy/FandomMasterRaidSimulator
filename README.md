@@ -25,6 +25,18 @@ Ces versions ne sont pas signées ni, pour macOS, notariées : Windows ou macOS 
 
 Avec Flutter et le SDK Android installés, lancez `./build_apk.sh`. Comme pour Otagami, le script récupère les dépendances, compile en mode release et copie `FandomasterRaidSimulator.apk` à la racine du projet. La compilation utilise la clé de débogage configurée dans le projet.
 
+## Installer sur iPhone
+
+L'installation sur un iPhone personnel nécessite un Mac avec Flutter 3.41 et Dart 3.11 ou plus récents, Xcode, CocoaPods, un compte Apple et un iPhone sous iOS 15 ou plus récent. L'APK Android ne peut pas être installé sur iPhone.
+
+1. Téléchargez ou clonez ce dépôt sur le Mac. Dans un terminal ouvert à la racine du projet, lancez `flutter pub get`.
+2. Ouvrez Xcode, puis ajoutez votre compte Apple dans **Xcode → Settings → Accounts**. Branchez l'iPhone au Mac, déverrouillez-le et acceptez la demande de confiance si elle apparaît.
+3. Ouvrez le projet iOS avec `open ios/Runner.xcworkspace`. Dans Xcode, sélectionnez **Runner** dans le navigateur, puis la cible **Runner** et l'onglet **Signing & Capabilities**. Activez **Automatically manage signing** et choisissez votre équipe Apple dans **Team**. Si l'identifiant de l'application est refusé, remplacez le **Bundle Identifier** par un identifiant unique, par exemple `com.votrenom.fandomaster`.
+4. Sélectionnez votre iPhone comme appareil de destination en haut de Xcode, puis cliquez sur le bouton **Run** (▶). Xcode compile et installe l'application. Suivez les demandes affichées sur l'iPhone pour activer le mode développeur et autoriser le développeur si nécessaire.
+5. Une fois l'installation terminée, ouvrez **Fandomaster Raid Simulator** depuis l'écran d'accueil de l'iPhone.
+
+Un compte Apple gratuit permet cette installation pour un usage personnel. Avec une équipe personnelle gratuite, le profil de signature expire après 7 jours : il faut alors recompiler et réinstaller l'application depuis Xcode. Pour plus de détails, consultez la [configuration iOS de Flutter](https://docs.flutter.dev/platform-integration/ios/setup) et les [limites des comptes Apple Developer gratuits](https://developer.apple.com/help/account/basics/about-your-developer-account/).
+
 ## Règles communes de combat
 
 Un coup de base inflige 30 % de l’ATK du combattant avant la défense et les effets. Le coefficient s’applique aux alliés et aux ennemis, ainsi qu’aux dégâts dérivés d’un coup comme la zone. Un effet libellé en pourcentage de la statistique d’ATK conserve cette statistique comme base.
@@ -49,29 +61,6 @@ Les paliers de synergie utilisent le même barème pour chaque univers. Par déf
 Dans une fiche, sélectionne **Ajouter une capacité**, puis le type de capacité. Les 57 intitulés des captures sont disponibles pour les cartes, les objets et les lieux. Le formulaire de **Coup critique** limite les chances à 35 % et le multiplicateur à 1–3. **Transformation** expose un seuil de PV jusqu’à 90 % et trois puissances plafonnées à 40 %, 60 % et 30 %. Le simulateur interprète ces valeurs comme soin, gain d’ATK et réduction des dégâts, dans cet ordre.
 
 Le catalogue propose 22 modèles à renseigner, appuyés sur les effets déjà implémentés dans le moteur. Le **Vol de vie** rend au lanceur une part des dégâts qu’il inflige, avec 17,5 % proposés et 35 % au maximum. Le soin se calcule sur les PV effectivement retirés aux adversaires et respecte les PV max du lanceur. Les types affichés à configurer peuvent être ajoutés à la fiche, puis recevoir des effets via **Configuration avancée**. Une capacité sans effet reste inactive dans le calcul. Les capacités créées avant le catalogue restent éditables dans le formulaire avancé.
-
-### Synchroniser depuis Google Sheets
-
-1. Ouvre le [mode d’emploi dans Google Sheets](https://docs.google.com/spreadsheets/d/1ardRqVrW-XyQC2Kc16rYvyM7fk03cH9uQCR0hWtKOuo/edit?gid=11) et modifie les onglets **Capacités · Saisie**, **Champs · Saisie** ou **Effets · Saisie**. L’onglet **Export APK** se met à jour automatiquement. L’application le récupère tant que la feuille est accessible à toute personne disposant du lien.
-2. Dans l’application, ouvre **Sauvegarde locale → Catalogue de capacités** et touche **Synchroniser le catalogue**. Pour la feuille configurée par défaut, laisse le lien CSV vide. Le catalogue s’actualise aussi au lancement. Si la récupération échoue, le dernier catalogue valide reste disponible hors ligne.
-
-Si le partage par lien de la feuille est désactivé, tu peux publier uniquement l’onglet **Export APK** au format CSV via **Fichier → Partager → Publier sur le Web**. Laisse la republication automatique active et colle le lien généré dans l’application. Cette publication rend les données de l’onglet accessibles en lecture sur le Web.
-
-La mise à jour concerne les modèles dans l’éditeur. Les fiches gardent les capacités déjà enregistrées. Pour appliquer un modèle modifié à une fiche, ouvre sa capacité et enregistre-la de nouveau. Si un modèle disparaît de la feuille, les fiches qui l’utilisent restent éditables via le formulaire avancé.
-
-### Modifier le catalogue
-
-Le mode d’emploi de la feuille explique les trois étapes et donne un exemple avec **Coup critique**. Les menus déroulants proposent les valeurs prises en charge. Le bouton **+** au-dessus des colonnes ouvre les options avancées.
-
-| Onglet | Rôle |
-| --- | --- |
-| Capacités · Saisie | Une ligne par capacité. Choisis un identifiant unique et durable, par exemple `shieldPlus`, puis indique le nom et le déclencheur. |
-| Champs · Saisie | Une ligne par champ de saisie. Choisis l’identifiant de la capacité, donne une clé au champ, puis renseigne le libellé et les limites. Le minimum et le maximum valent 0 et 100 si les cellules sont vides. La valeur initiale préremplit le formulaire. La valeur par défaut s’applique si la saisie est vide. |
-| Effets · Saisie | Une ligne par effet. Choisis l’identifiant de la capacité. Les effets d’une capacité s’exécutent dans l’ordre des lignes. Une capacité sans effet associé reste à configurer. |
-
-Dans les paramètres du moteur, `$power` reprend le nombre saisi dans le champ `power` et `$power%` le divise par 100. Ainsi, une saisie de `25` liée à `$power%` donne `0,25`. Une constante peut aussi être saisie sous la forme `25%` ou `0,25`. Pour le minimum, le maximum et les valeurs initiales des champs affichés en pourcentage, saisis directement des nombres comme `25`. Les colonnes booléennes acceptent `oui` et `non`.
-
-Reprends les codes des lignes existantes pour créer des variantes. Les codes de déclencheur, d’effet, de cible et de base correspondent aux énumérations `Trigger`, `Kind`, `Target` et `Basis` dans `lib/domain/models.dart`. Une nouvelle capacité peut combiner ces effets. Un effet inédit doit être ajouté au moteur de simulation. Une erreur dans la feuille est signalée avec la ligne et la colonne concernées lorsque c’est possible.
 
 ## Objets et lieux
 
