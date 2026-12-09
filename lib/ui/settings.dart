@@ -106,29 +106,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> importData() async {
+    Library library;
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
-      );
+      // Some document providers label JSON files as text or octet-stream.
+      final file = await FilePicker.pickFile(type: FileType.any);
       if (!mounted || file == null) return;
-      final library = Library.parse(utf8.decode(await file.readAsBytes()));
+      library = Library.parse(utf8.decode(await file.readAsBytes()));
+    } catch (error) {
+      if (mounted) toast(context, 'Fichier invalide ou inaccessible.');
+      return;
+    }
+    try {
       if (!mounted ||
           !await confirm(
             context,
             'Importer la sauvegarde ?',
-            'Les cartes, équipes et réglages locaux seront remplacés.',
+            'Les cartes, objets, lieux et équipes seront ajoutés. Les éléments de même identifiant seront remplacés par ceux du fichier. Les profils de même nom et les paliers de synergie correspondants seront aussi remplacés. Les réglages de raid et les moyennes actuels seront conservés.',
           )) {
         return;
       }
       if (!mounted) return;
+      library = ref.read(libraryProvider).mergeImport(library);
       await ref.read(libraryProvider.notifier).save(library);
       if (mounted) {
         setState(() => load(library));
         toast(context, 'Sauvegarde importée');
       }
     } catch (error) {
-      if (mounted) toast(context, 'Sauvegarde invalide ou inaccessible.');
+      if (mounted) {
+        toast(context, 'Impossible d’enregistrer la sauvegarde importée.');
+      }
     }
   }
 

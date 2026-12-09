@@ -14,6 +14,8 @@ import 'placement.dart' show loadOwnedRecommendation, placementScore;
 import 'teams.dart' show SynergySummary;
 
 final _useEquipmentProvider = StateProvider<bool>((ref) => true);
+final _threeTeamsProvider = StateProvider<bool>((ref) => false);
+final _highPrecisionProvider = StateProvider<bool>((ref) => false);
 final _fillEquipmentProvider = StateProvider<bool>((ref) => true);
 
 typedef _RecommendationKey = ({
@@ -22,10 +24,14 @@ typedef _RecommendationKey = ({
   double? multiplier,
   bool withEquipment,
   bool fillEquipment,
+  bool highPrecision,
+  bool threeTeams,
 });
 
 final _calculationsProvider =
-    Provider<Map<_RecommendationKey, Future<OwnedTeamRecommendation?>>>((ref) {
+    Provider<Map<_RecommendationKey, Future<List<OwnedTeamRecommendation>>>>((
+      ref,
+    ) {
       ref.watch(libraryProvider);
       return {};
     });
@@ -39,10 +45,12 @@ typedef _RecommendationInput = (
   List<LoadoutBonus>,
   LoadoutBonus?,
   bool,
+  bool,
+  bool,
 );
 
-OwnedTeamRecommendation? _calculate(_RecommendationInput input) =>
-    const OwnedTeamOptimizer().recommend(
+List<OwnedTeamRecommendation> _calculate(_RecommendationInput input) =>
+    const OwnedTeamOptimizer().recommendTeams(
       input.$1,
       input.$2,
       input.$3,
@@ -51,9 +59,12 @@ OwnedTeamRecommendation? _calculate(_RecommendationInput input) =>
       items: input.$6,
       location: input.$7,
       fillEquipment: input.$8,
+      highPrecision: input.$9,
+      limit: input.$10 ? 3 : 1,
+      includeAlternative: input.$10,
     );
 
-Future<OwnedTeamRecommendation?> _calculateAfterFrame(
+Future<List<OwnedTeamRecommendation>> _calculateAfterFrame(
   _RecommendationInput input,
 ) async {
   await WidgetsBinding.instance.endOfFrame;
@@ -82,13 +93,15 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
     final library = ref.watch(libraryProvider);
     final referenceMultiplier = ref.watch(opponentAttackMultiplierProvider);
     final useEquipment = ref.watch(_useEquipmentProvider);
+    final highPrecision = ref.watch(_highPrecisionProvider);
+    final threeTeams = ref.watch(_threeTeamsProvider);
     final fillEquipment = useEquipment && ref.watch(_fillEquipmentProvider);
     final owned = library.cards.where((card) => card.owned).length;
     final locationId = library.location(_locationSelection)?.id;
     final ownedItems = useEquipment
         ? library.items.where((item) => item.owned).toList()
         : const <LoadoutBonus>[];
-    Future<OwnedTeamRecommendation?>? calculation;
+    Future<List<OwnedTeamRecommendation>>? calculation;
     if (owned >= 5) {
       final cache = ref.watch(_calculationsProvider);
       final key = (
@@ -101,11 +114,13 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
                 : null),
         withEquipment: ownedItems.isNotEmpty,
         fillEquipment: ownedItems.isNotEmpty && fillEquipment,
+        highPrecision: highPrecision,
+        threeTeams: threeTeams,
       );
       // Move reused entries to the end so the oldest settings expire first.
       calculation = cache.remove(key);
       if (calculation == null) {
-        late final Future<OwnedTeamRecommendation?> pending;
+        late final Future<List<OwnedTeamRecommendation>> pending;
         pending =
             _calculateAfterFrame((
               library.cards,
@@ -116,6 +131,8 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
               ownedItems,
               library.location(locationId),
               fillEquipment,
+              highPrecision,
+              threeTeams,
             )).then(
               (result) {
                 if (identical(cache[key], pending)) {
@@ -133,7 +150,7 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
       cache[key] = calculation;
       if (cache.length > 8) cache.remove(cache.keys.first);
     }
-    return FutureBuilder<OwnedTeamRecommendation?>(
+    return FutureBuilder<List<OwnedTeamRecommendation>>(
       future: calculation,
       builder: (context, snapshot) {
         final loading = snapshot.connectionState == ConnectionState.waiting;
@@ -199,6 +216,27 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
                       ),
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilterChip(
+                      label: const Text('Recherche plus précise (plus lente)'),
+                      selected: highPrecision,
+                      onSelected: (value) =>
+                          ref.read(_highPrecisionProvider.notifier).state =
+                              value,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilterChip(
+                      label: const Text('Proposer les 3 meilleures équipes'),
+                      selected: threeTeams,
+                      onSelected: (value) =>
+                          ref.read(_threeTeamsProvider.notifier).state = value,
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   if (library.locations.isNotEmpty)
                     LoadoutChoice(
@@ -226,30 +264,42 @@ class _OwnedTeamScreenState extends ConsumerState<OwnedTeamScreen> {
                       ),
                     )
                   else if (!loading)
-                    if (result == null)
+                    if (result == null || result.isEmpty)
                       const Box(
                         child: Text(
                           'Impossible de calculer une recommandation.',
                         ),
                       )
                     else
-                      _RecommendationResult(
-                        result,
-                        library,
-                        equipmentSlots: ownedItems
-                            .fold<int>(0, (sum, item) => sum + item.quantity)
-                            .clamp(0, 5),
-                        referenceMultiplier: referenceMultiplier,
-                        onOpen: () {
-                          loadOwnedRecommendation(
-                            ref,
-                            result,
-                            locationId: locationId,
-                            itemIds: result.itemIds,
-                          );
-                          context.go('/');
-                        },
-                      ),
+                      for (final (index, team) in result.indexed) ...[
+                        if (threeTeams)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 16, bottom: 8),
+                            child: Text(
+                              index == 3
+                                  ? 'Équipe alternative'
+                                  : 'Équipe ${index + 1}',
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                        _RecommendationResult(
+                          team,
+                          library,
+                          equipmentSlots: ownedItems
+                              .fold<int>(0, (sum, item) => sum + item.quantity)
+                              .clamp(0, 5),
+                          referenceMultiplier: referenceMultiplier,
+                          onOpen: () {
+                            loadOwnedRecommendation(
+                              ref,
+                              team,
+                              locationId: locationId,
+                              itemIds: team.itemIds,
+                            );
+                            context.go('/');
+                          },
+                        ),
+                      ],
                 ],
               ),
             ),

@@ -1,11 +1,15 @@
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path_provider/path_provider.dart';
 import '../domain/models.dart';
 import 'initial.dart';
+import 'web_snapshot_stub.dart'
+    if (dart.library.js_interop) 'web_snapshot.dart'
+    as web_snapshot;
 
 class Observation {
   const Observation(
@@ -111,6 +115,51 @@ class Library {
     profiles: profiles ?? this.profiles,
     observations: observations ?? this.observations,
   );
+
+  /// Adds imported entries, replacing entries with the same stable identity.
+  Library mergeImport(Library imported) {
+    List<T> mergeBy<T, K>(
+      List<T> current,
+      List<T> incoming,
+      K Function(T) key,
+    ) {
+      final entries = <K, T>{for (final entry in current) key(entry): entry};
+      for (final entry in incoming) {
+        entries[key(entry)] = entry;
+      }
+      return entries.values.toList();
+    }
+
+    final seenObservations = observations
+        .map((o) => jsonEncode(o.toJson()))
+        .toSet();
+    return Library(
+      cards: mergeBy(cards, imported.cards, (card) => card.id),
+      worlds: [...worlds, ...imported.worlds],
+      teams: mergeBy(teams, imported.teams, (team) => team.id),
+      items: mergeBy(items, imported.items, (item) => item.id),
+      locations: mergeBy(
+        locations,
+        imported.locations,
+        (location) => location.id,
+      ),
+      synergies: mergeBy(
+        synergies,
+        imported.synergies,
+        (synergy) => synergy.slots,
+      ),
+      raid: raid,
+      averages: averages,
+      profiles: {...profiles, ...imported.profiles},
+      observations: [
+        ...observations,
+        for (final observation in imported.observations)
+          if (seenObservations.add(jsonEncode(observation.toJson())))
+            observation,
+      ],
+    );
+  }
+
   List<Fighter> resolve(Team team) => [
     for (final id in team.members) ...cards.where((f) => f.id == id),
   ];
@@ -365,12 +414,14 @@ class LibraryStore extends StateNotifier<Library> {
     this.preferences,
     (Library, String) saved, [
     this._ownershipStore,
+    this._snapshotFile,
   ]) : _committed = saved.$1,
        _revision = saved.$2,
        super(saved.$1);
 
   final SharedPreferences preferences;
   final SharedPreferencesAsync? _ownershipStore;
+  final File? _snapshotFile;
   static const _key = 'raid-laboratory-v1';
   static const _ownedKey = 'raid-laboratory-owned-cards';
   Library _committed;
@@ -380,8 +431,9 @@ class LibraryStore extends StateNotifier<Library> {
     SharedPreferences store,
     Library initial, {
     String? ownership,
+    String? snapshot,
   }) {
-    final value = store.getString(_key);
+    final value = snapshot ?? store.getString(_key);
     final saved = value == null
         ? const <String, dynamic>{}
         : jsonDecode(value) as Json;
@@ -431,18 +483,38 @@ class LibraryStore extends StateNotifier<Library> {
     return (library, revision);
   }
 
-  static Future<LibraryStore> open(SharedPreferences preferences) async {
+  static Future<LibraryStore> open(
+    SharedPreferences preferences, {
+    Directory? snapshotDirectory,
+  }) async {
     // On Android, DataStore keeps the small ownership record separate from
     // the legacy preferences file that contains the full save and portraits.
     final ownershipStore = !kIsWeb && Platform.isAndroid
         ? SharedPreferencesAsync()
         : null;
     final ownership = await ownershipStore?.getString(_ownedKey);
-    if (preferences.containsKey(_key)) {
+    final directory =
+        snapshotDirectory ??
+        (!kIsWeb ? await getApplicationSupportDirectory() : null);
+    final snapshotFile = directory == null
+        ? null
+        : File('${directory.path}/raid-laboratory-v1.json');
+    final snapshot = kIsWeb
+        ? await web_snapshot.readSnapshot()
+        : snapshotFile != null && await snapshotFile.exists()
+        ? await snapshotFile.readAsString()
+        : null;
+    if (snapshot != null || preferences.containsKey(_key)) {
       return LibraryStore._(
         preferences,
-        _load(preferences, const Library(), ownership: ownership),
+        _load(
+          preferences,
+          const Library(),
+          ownership: ownership,
+          snapshot: snapshot,
+        ),
         ownershipStore,
+        snapshotFile,
       );
     }
 
@@ -463,6 +535,7 @@ class LibraryStore extends StateNotifier<Library> {
       preferences,
       _load(preferences, initial, ownership: ownership),
       ownershipStore,
+      snapshotFile,
     );
   }
 
@@ -493,7 +566,15 @@ class LibraryStore extends StateNotifier<Library> {
       'localRevision': revision,
     });
     return _write(library, () async {
-      if (!await preferences.setString(_key, snapshot)) {
+      final file = _snapshotFile;
+      if (kIsWeb) {
+        await web_snapshot.writeSnapshot(snapshot);
+      } else if (file != null) {
+        await file.parent.create(recursive: true);
+        final temporary = File('${file.path}.tmp');
+        await temporary.writeAsString(snapshot, flush: true);
+        await temporary.rename(file.path);
+      } else if (!await preferences.setString(_key, snapshot)) {
         throw StateError('Échec de l’enregistrement local');
       }
       _revision = revision;

@@ -3,6 +3,31 @@ import 'package:fandomaster_raid_simulator/domain/models.dart';
 import 'package:fandomaster_raid_simulator/domain/simulation.dart';
 
 void main() {
+  test('les grades appliquent les bonus et malus en pourcentage', () {
+    for (final entry in engravingGrades.entries) {
+      for (final type in [EngravingType.attack, EngravingType.hp, EngravingType.ability]) {
+        final fighter = Fighter('a', 'A', 'Monde', 1000, hp: 2000,
+            engravingType: type, engravingGrade: entry.key,
+            abilities: const [Ability('Test', Trigger.turn, [Effect(Kind.attack, value: .5)])]);
+        final restored = Fighter.fromJson(fighter.toJson()).withEngraving();
+        final rate = entry.value / 100;
+        expect(restored.attack, closeTo(1000 * (1 + (type == EngravingType.attack ? rate : type == EngravingType.hp ? -rate : -rate / 2)), 1e-8));
+        expect(restored.maxHp, closeTo(2000 * (1 + (type == EngravingType.hp ? rate : type == EngravingType.attack ? -rate : -rate / 2)), 1e-8));
+        expect(restored.abilities.single.effects.single.value, closeTo(.5 * (1 + (type == EngravingType.ability ? 2 * rate : 0)), 1e-8));
+        expect(restored.withEngraving().attack, restored.attack);
+        expect(fighter.withOwnership(true).engravingGrade, entry.key);
+      }
+    }
+  });
+
+  test('la gravure en pourcentage suit l’évolution', () {
+    const fighter = Fighter('a', 'A', 'Monde', 1000, hp: 2000,
+      evolution: EvolutionStage.ascension, engravingType: EngravingType.attack, engravingGrade: 'F');
+    final effective = fighter.withEngraving();
+    expect(effective.attack, closeTo(1313, 1e-8));
+    expect(effective.maxHp, closeTo(2574, 1e-8));
+  });
+
   test('la gravure persiste et ne modifie que les valeurs pertinentes', () {
     const fighter = Fighter(
       'a',

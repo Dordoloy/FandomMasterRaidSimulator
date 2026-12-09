@@ -37,6 +37,336 @@ Result battle(List<Fighter> cards, Raid raid, {int samples = 1}) =>
 Raid raid(Json values) => Raid.fromJson({...duel.toJson(), ...values});
 
 void main() {
+  test(
+    'le soin d’équipe rend à chaque allié ses propres PV max à chaque tour',
+    () {
+      final heal = AbilityType.healTeam.create({'power': 3});
+      expect(heal.chance, 1);
+      expect(heal.effects.single.basis, Basis.health);
+      const area = Ability('Zone', Trigger.before, [
+        Effect(Kind.area, target: Target.others, value: .5),
+      ]);
+      final healer = Fighter(
+        'healer',
+        'Soigneur',
+        'Test',
+        1,
+        hp: 200,
+        abilities: [heal],
+      );
+      final result = battle(
+        [card([]), healer],
+        raid({
+          'enemyAttack': 100,
+          'turns': 3,
+          'abilities': [area.toJson()],
+        }),
+      );
+      expect(result.cards['healer']!.heals, closeTo(18, .001));
+      expect(AbilityType.healTeam.preset!.fields.map((f) => f.key), ['power']);
+      expect(AbilityType.healAlly.preset!.fields.map((f) => f.key), ['power']);
+      expect(AbilityType.healAlly.create({'power': 3}).chance, 1);
+    },
+  );
+
+  test(
+    'les soins du catalogue sauvegardés avec une ancienne chance sont corrigés',
+    () {
+      for (final id in ['healTeam', 'healAlly']) {
+        final old = Ability(
+          'Ancien soin',
+          Trigger.turn,
+          const [
+            Effect(
+              Kind.heal,
+              target: Target.allies,
+              basis: Basis.attack,
+              value: .03,
+            ),
+          ],
+          chance: .2,
+          catalogId: id,
+          catalogValues: const {'power': 3, 'chance': 20},
+        );
+        final restored = Ability.fromJson(old.toJson());
+        expect(restored.chance, 1);
+        expect(restored.catalogValues, {'power': 3});
+        expect(
+          restored.effects.single.basis,
+          id == 'healTeam' ? Basis.health : Basis.attack,
+        );
+      }
+    },
+  );
+  test('silence à l’entrée : limites, durée et adversaire actif', () {
+    final ability = AbilityType.entrySilence.create({'chance': 75, 'turns': 2});
+    expect(ability.trigger, Trigger.entry);
+    expect(ability.limit, 1);
+    expect(ability.effects.single.target, Target.enemy);
+    expect(
+      () => AbilityType.entrySilence.create({'chance': 75.1, 'turns': 2}),
+      throwsArgumentError,
+    );
+    expect(
+      () => AbilityType.entrySilence.create({'chance': 75, 'turns': 0}),
+      throwsArgumentError,
+    );
+    final always = Ability.fromJson({...ability.toJson(), 'chance': 1});
+    const resist = Ability('Résistance', Trigger.active, [
+      Effect(Kind.resist, value: .5),
+    ]);
+    final scenario = raid({
+      'turns': 3,
+      'abilities': [resist.toJson()],
+    });
+    expect(
+      battle([
+        card([always]),
+      ], scenario).total.direct,
+      closeTo(75, .001),
+    );
+    expect(
+      battle(
+        [
+          card([ability]),
+        ],
+        scenario,
+        samples: 4000,
+      ).total.direct,
+      closeTo(67.5, 1),
+    );
+    final estimated = average.run(
+      [
+        card([ability]),
+      ],
+      scenario,
+      const Averages(global: {'attacks': 3, 'hits': 3, 'duration': 3}),
+      [],
+    );
+    expect(estimated.total.direct, closeTo(67.5, .001));
+    final replacement = raid({
+      'turns': 3,
+      'enemies': 2,
+      'enemyHp': 40,
+      'abilities': [resist.toJson()],
+    });
+    expect(
+      battle([
+        card([always]),
+      ], replacement).total.direct,
+      closeTo(55, .001),
+    );
+  });
+  test('boost unique au tour choisi pour un tour ou pour le combat', () {
+    final scenario = raid({'turns': 4});
+    for (final (duration, expected) in [(1.0, 126.0), (0.0, 138.0)]) {
+      final boost = AbilityType.attackOnce.create({
+        'power': 20,
+        'frontTurn': 2,
+        'duration': duration,
+      });
+      final result = battle([
+        card([boost]),
+      ], scenario);
+      expect(result.total.direct, closeTo(expected, .001));
+      final estimated = average.run(
+        [
+          card([boost]),
+        ],
+        scenario,
+        const Averages(global: {'attacks': 4, 'hits': 4, 'duration': 4}),
+        [],
+      );
+      expect(estimated.total.direct, closeTo(expected, .001));
+    }
+    expect(
+      () => AbilityType.attackOnce.create({
+        'power': 36,
+        'frontTurn': 1,
+        'duration': 1,
+      }),
+      throwsArgumentError,
+    );
+    expect(
+      () => AbilityType.attackOnce.create({
+        'power': 20,
+        'frontTurn': 6,
+        'duration': 1,
+      }),
+      throwsArgumentError,
+    );
+  });
+
+  test('le délai du boost commence à l’entrée en première ligne', () {
+    final boost = AbilityType.attackOnce.create({
+      'power': 20,
+      'frontTurn': 2,
+      'duration': 1,
+    });
+    final result = battle([
+      card([], id: 'devant', hp: 1),
+      card([boost], id: 'reserve'),
+    ], raid({'enemyAttack': 100, 'turns': 4}));
+    expect(result.cards['reserve']!.direct, closeTo(96, .001));
+  });
+  test('le renvoi utilise les dégâts reçus après résistance', () {
+    final reflect = AbilityType.reflect.create({'power': 8});
+    final resist = AbilityType.resist.create({'power': 18});
+    final scenario = raid({'enemyAttack': 100, 'turns': 1});
+    final result = battle([
+      card([reflect, resist]),
+    ], scenario);
+    expect(result.hp, closeTo(75.4, .001));
+    expect(result.total.counter, closeTo(1.968, .001));
+    final estimate = average.run(
+      [
+        card([reflect, resist]),
+      ],
+      scenario,
+      const Averages(global: {'attacks': 1, 'hits': 1, 'duration': 1}),
+      [],
+    );
+    expect(estimate.total.counter, closeTo(1.968, .001));
+  });
+
+  test('deux renvois ne se renvoient pas mutuellement les dégâts', () {
+    final reflect = AbilityType.reflect.create({'power': 10});
+    final result = battle(
+      [
+        card([reflect]),
+      ],
+      raid({
+        'enemyAttack': 100,
+        'abilities': [reflect.toJson()],
+      }),
+    );
+    expect(result.hp, closeTo(67, .001));
+    expect(result.total.counter, closeTo(3, .001));
+  });
+  test(
+    'silence neutralise la résistance adverse dans la simulation moyenne',
+    () {
+      final silence = AbilityType.silence.create({'chance': 100, 'turns': 2});
+      const resist = Ability('Résistance', Trigger.active, [
+        Effect(Kind.resist, value: .5),
+      ]);
+      final scenario = raid({
+        'turns': 3,
+        'abilities': [resist.toJson()],
+      });
+      const averages = Averages(
+        global: {'attacks': 3, 'hits': 3, 'duration': 3},
+      );
+      expect(
+        average.run([card([])], scenario, averages, []).total.direct,
+        closeTo(45, .001),
+      );
+      expect(
+        average
+            .run(
+              [
+                card([silence]),
+              ],
+              scenario,
+              averages,
+              [],
+            )
+            .total
+            .direct,
+        closeTo(75, .001),
+      );
+      expect(
+        battle([
+          card([silence]),
+        ], scenario).total.direct,
+        closeTo(75, .001),
+      );
+    },
+  );
+
+  test('la copie à probabilité partielle est estimée et simulée', () {
+    const copy = Ability(
+      'Copie',
+      Trigger.entry,
+      [Effect(Kind.copyOpponent)],
+      chance: .5,
+      limit: 1,
+    );
+    const critical = Ability('Critique', Trigger.before, [
+      Effect(Kind.critical, value: 2),
+    ]);
+    final scenario = raid({
+      'abilities': [critical.toJson()],
+    });
+    final result = average.run(
+      [
+        card([copy]),
+      ],
+      scenario,
+      const Averages(global: {'attacks': 1}),
+      [],
+    );
+    expect(result.total.direct, closeTo(45, .001));
+    expect(
+      battle(
+        [
+          card([copy]),
+        ],
+        scenario,
+        samples: 4000,
+      ).total.direct,
+      closeTo(45, 1),
+    );
+  });
+  test('silence réduit la pression des critiques adverses estimée', () {
+    final silence = AbilityType.silence.create({'chance': 100, 'turns': 2});
+    const critical = Ability('Critique', Trigger.before, [
+      Effect(Kind.critical, value: 2),
+    ]);
+    final scenario = raid({
+      'enemyAttack': 100,
+      'abilities': [critical.toJson()],
+      'turns': 10,
+    });
+    final optimizer = const OwnedTeamOptimizer();
+    final normal = optimizer.estimateAttacks([
+      card([]),
+    ], scenario)['a']!.attacks;
+    final silenced = optimizer.estimateAttacks([
+      card([silence]),
+    ], scenario)['a']!.attacks;
+    expect(silenced, greaterThan(normal));
+  });
+  test('la première frappe utilise le pourcentage une seule fois', () {
+    final first = AbilityType.strongHit.create({'power': 120});
+    final result = battle([
+      card([first]),
+    ], raid({'turns': 3}));
+    expect(result.total.damage, closeTo(96, .001));
+    expect(first.limit, 1);
+  });
+
+  test(
+    'le silence bloque les capacités pendant deux tours sans empêcher les attaques',
+    () {
+      final model = AbilityType.silence.create({'chance': 100, 'turns': 2});
+      final silence = Ability.fromJson({...model.toJson(), 'limit': 1});
+      final crit = AbilityType.critical.create({'chance': 35, 'multiplier': 2});
+      final guaranteed = Ability.fromJson({...crit.toJson(), 'chance': 1});
+      final result = battle(
+        [
+          card([silence]),
+        ],
+        raid({
+          'turns': 3,
+          'enemyAttack': 10,
+          'abilities': [guaranteed.toJson()],
+        }),
+      );
+      expect(result.hp, closeTo(88, .001));
+      expect(result.total.damage, closeTo(90, .001));
+    },
+  );
   test('l’étourdissement à l’entrée atteint la réserve selon la cible', () {
     const type = AbilityType.entryStun;
     expect(type.preset!.fields.first.initial, 25);

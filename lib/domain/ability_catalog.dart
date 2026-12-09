@@ -42,6 +42,7 @@ enum AbilityType {
   evolution('Évolution de combat'),
   onePunch('One Punch (force au hasard chaque tour)'),
   strongHit('Frappe fort une fois'),
+  attackOnce('Boost d’attaque une fois'),
   berserker('Survie du berserker (une fois)'),
   attackByTurn('Attaque selon le tour'),
   defeatExplosion('Explosion à la défaite'),
@@ -136,7 +137,7 @@ class CatalogAbility {
       requiresWorldAlly: ability.requiresWorldAlly,
       catalogId: id,
       catalogValues: parameters,
-    );
+    ).normalizedCatalog();
   }
 }
 
@@ -216,6 +217,60 @@ AbilityPreset _effectPreset(
 );
 
 final _presets = <AbilityType, AbilityPreset>{
+  AbilityType.entrySilence: _effectPreset(
+    Kind.silence,
+    Trigger.entry,
+    const [
+      AbilityParameter('chance', 'Chances d’activation (%)', max: 75),
+      _turns,
+    ],
+    target: Target.enemy,
+    limit: 1,
+  ),
+  AbilityType.attackOnce: AbilityPreset(
+    const [
+      AbilityParameter('power', 'Puissance (%)', max: 35, initial: 20),
+      AbilityParameter(
+        'frontTurn',
+        'Tour en première ligne',
+        min: 1,
+        max: 5,
+        initial: 1,
+        integer: true,
+      ),
+      AbilityParameter(
+        'duration',
+        'Durée du boost',
+        min: 0,
+        max: 1,
+        initial: 1,
+        integer: true,
+      ),
+    ],
+    (values) => Ability('', Trigger.turn, [
+      Effect(
+        Kind.attackOnce,
+        value: values['power']! / 100,
+        stacks: values['frontTurn']!.toInt(),
+        turns: values['duration']!.toInt(),
+      ),
+    ], limit: 1),
+  ),
+  AbilityType.reflect: _effectPreset(Kind.reflect, Trigger.active, const [
+    AbilityParameter('power', 'Dégâts renvoyés (%)', max: 100, initial: 8),
+  ]),
+  AbilityType.silence: _effectPreset(Kind.silence, Trigger.after, const [
+    _chance,
+    _turns,
+  ], target: Target.enemy),
+  AbilityType.strongHit: _effectPreset(Kind.strongHit, Trigger.before, const [
+    AbilityParameter(
+      'power',
+      'ATK de la première frappe (%)',
+      max: 1000,
+      initial: 120,
+    ),
+  ], limit: 1),
   AbilityType.teamGuardAfterLoss: _effectPreset(
     Kind.teamGuardAfterLoss,
     Trigger.alive,
@@ -296,7 +351,7 @@ final _presets = <AbilityType, AbilityPreset>{
   AbilityType.healAlly: _effectPreset(
     Kind.heal,
     Trigger.turn,
-    const [_healing, _chance],
+    const [_healing],
     target: Target.injured,
     basis: Basis.attack,
     presence: Presence.team,
@@ -304,9 +359,9 @@ final _presets = <AbilityType, AbilityPreset>{
   AbilityType.healTeam: _effectPreset(
     Kind.heal,
     Trigger.turn,
-    const [_healing, _chance],
+    const [_health],
     target: Target.allies,
-    basis: Basis.attack,
+    basis: Basis.health,
     presence: Presence.team,
   ),
   AbilityType.attackAura: _effectPreset(

@@ -580,6 +580,21 @@ void main() {
 
     await waitForRecommendation();
     expect(find.text('ATK adverse · 105 %'), findsOneWidget);
+    final precision = find.widgetWithText(
+      FilterChip,
+      'Recherche plus précise (plus lente)',
+    );
+    expect(tester.widget<FilterChip>(precision).selected, isFalse);
+    await tester.ensureVisible(precision);
+    await tester.tap(precision);
+    await tester.pump();
+    expect(tester.widget<FilterChip>(precision).selected, isTrue);
+    await waitForRecommendation();
+    await tester.ensureVisible(precision);
+    await tester.tap(precision);
+    await tester.pump();
+    expect(tester.widget<FilterChip>(precision).selected, isFalse);
+    await waitForRecommendation();
     expect(find.text('$expected dégâts estimés'), findsNothing);
     await setMultiplier('105', '125');
     await tester.pump(const Duration(milliseconds: 350));

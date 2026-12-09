@@ -9,6 +9,92 @@ import 'package:flutter_test/flutter_test.dart';
 const optimizer = OwnedTeamOptimizer();
 
 void main() {
+  test('l’équipe alternative privilégie les personnages différents', () {
+    final cards = List.generate(
+      10,
+      (i) => Fighter('$i', 'Carte $i', 'Test', 100 + i.toDouble(), owned: true),
+    );
+    final results = optimizer.recommendTeams(
+      cards,
+      const Raid(),
+      [],
+      limit: 3,
+      includeAlternative: true,
+    );
+    expect(results, hasLength(4));
+    final bestIds = results.first.placement.order
+        .map((card) => card.id)
+        .toSet();
+    expect(
+      results.last.placement.order.where((card) => bestIds.contains(card.id)),
+      isEmpty,
+    );
+    expect(
+      optimizer.recommendTeams(
+        cards.take(5).toList(),
+        const Raid(),
+        [],
+        limit: 3,
+        includeAlternative: true,
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('classe jusqu’à trois compositions distinctes', () {
+    final cards = List.generate(
+      6,
+      (i) => Fighter('$i', 'Carte $i', 'Test', 100 + i.toDouble(), owned: true),
+    );
+    final results = optimizer.recommendTeams(cards, const Raid(), [], limit: 3);
+    expect(results, hasLength(3));
+    final compositions = results.map((result) {
+      final ids = result.placement.order.map((card) => card.id).toList()
+        ..sort();
+      return ids.join(',');
+    }).toSet();
+    expect(compositions, hasLength(3));
+    expect(
+      results.first.placement.total,
+      optimizer.recommend(cards, const Raid(), [])!.placement.total,
+    );
+    for (var i = 1; i < results.length; i++) {
+      expect(
+        PlacementEngine.compareEstimates(
+          results[i - 1].placement,
+          results[i].placement,
+        ),
+        lessThanOrEqualTo(0),
+      );
+    }
+    expect(
+      optimizer.recommendTeams(
+        cards.take(5).toList(),
+        const Raid(),
+        [],
+        limit: 3,
+      ),
+      hasLength(1),
+    );
+  });
+
+  test('la précision accrue explore davantage de compositions', () {
+    final cards = List.generate(
+      9,
+      (i) => Fighter('$i', 'Carte $i', 'Test', 100 + i.toDouble(), owned: true),
+    );
+    final standard = optimizer.recommend(cards, const Raid(), [])!;
+    final precise = optimizer.recommend(
+      cards,
+      const Raid(),
+      [],
+      highPrecision: true,
+    )!;
+    expect(standard.exhaustive, isFalse);
+    expect(precise.exhaustive, isFalse);
+    expect(precise.evaluated, greaterThan(standard.evaluated));
+  });
+
   test(
     'initiative adverse et initiative copiée déterminent le premier coup',
     () {

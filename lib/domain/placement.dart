@@ -616,6 +616,18 @@ class PlacementEngine {
               effect.value * chance * uptime,
               effect.multiplicative ?? raid.multiplicative,
             ));
+          case Kind.attackOnce:
+            final active = max(0.0, attacks - effect.stacks + 1);
+            final uptime = attacks <= 0
+                ? 0.0
+                : (effect.turns == 0
+                          ? active
+                          : min(active, effect.turns.toDouble())) /
+                      attacks;
+            buffs.add((
+              effect.value * chance * uptime,
+              effect.multiplicative ?? raid.multiplicative,
+            ));
           case Kind.growth when ability.trigger == Trigger.turn:
             final averageStacks = min(
               effect.stacks.toDouble(),

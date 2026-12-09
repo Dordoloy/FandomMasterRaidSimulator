@@ -134,6 +134,26 @@ class AverageSimulationEngine {
       final reach = (a['reach'] ?? 1).clamp(0, 1);
       final after = ((a['transformed'] ?? 0).clamp(0, 1) * reach).toDouble();
       final duration = max(0.0, a['duration'] ?? 0);
+      final effectiveFighter = fighter.withCopiedOpponentAbility(
+        raid.abilities,
+      );
+      final enemyFighter = Fighter(
+        'enemy',
+        'Adversaire',
+        'Raid',
+        enemy.attack,
+        abilities: raid.abilities,
+      ).withCopiedOpponentAbility(fighter.abilities);
+      final enemySilence = CombatRules.silenceCoverage(
+        effectiveFighter.abilities,
+        max(attackCount, hits),
+        targetActsFirst: true,
+      );
+      final allySilence = CombatRules.silenceCoverage(
+        enemyFighter.abilities,
+        max(attackCount, hits),
+        targetActsFirst: !raid.enemyFirst,
+      );
       final buffs = <(double, bool)>[
         for (final synergy in synergies)
           if (synergy.everyone || isWorld(fighter, synergy))
@@ -169,6 +189,7 @@ class AverageSimulationEngine {
             }
             if (effect.target == Target.ally && sourceIndex == i) continue;
             var weight = ability.chance * effect.chance;
+            if (sourceIndex == i) weight *= 1 - allySilence;
             if (ability.trigger == Trigger.evolution ||
                 ability.trigger == Trigger.lowHealth) {
               weight *= ability.threshold;
@@ -177,6 +198,7 @@ class AverageSimulationEngine {
               weight *= after;
             }
             if (ability.limit > 0 &&
+                effect.kind != Kind.attackOnce &&
                 effect.kind != Kind.attackDown &&
                 !(effect.kind.skipsTurn && ability.trigger == Trigger.entry) &&
                 (effect.kind != Kind.burn || raid.burnStacks) &&
@@ -185,10 +207,19 @@ class AverageSimulationEngine {
               weight = min(weight, ability.limit / attackCount);
             }
             if (effect.kind == Kind.attack ||
+                effect.kind == Kind.attackOnce ||
                 effect.kind == Kind.growth ||
                 effect.kind == Kind.rage) {
               if (effect.kind == Kind.rage) weight *= min(i, effect.stacks);
-              if (effect.turns > 0 && attackCount > 0) {
+              if (effect.kind == Kind.attackOnce) {
+                final active = max(0.0, attackCount - effect.stacks + 1);
+                weight *= attackCount <= 0
+                    ? 0
+                    : (effect.turns == 0
+                              ? active
+                              : min(active, effect.turns.toDouble())) /
+                          attackCount;
+              } else if (effect.turns > 0 && attackCount > 0) {
                 weight *= min(1, duration / attackCount);
               }
               if (effect.kind == Kind.growth) {
@@ -256,7 +287,28 @@ class AverageSimulationEngine {
             critical ? criticals : const [],
           );
 
+      var enemyDamageFactor = 1.0;
+      for (final ability in enemyFighter.abilities) {
+        if (!{Trigger.active, Trigger.alive}.contains(ability.trigger)) {
+          continue;
+        }
+        for (final effect in ability.effects) {
+          if (!{Target.self, Target.allies}.contains(effect.target)) continue;
+          final chance = (ability.chance * effect.chance * (1 - enemySilence))
+              .clamp(0.0, 1.0);
+          if (effect.kind == Kind.dodge) enemyDamageFactor *= 1 - chance;
+          if (effect.kind == Kind.resist) {
+            enemyDamageFactor *= 1 - chance * effect.value.clamp(0.0, 1.0);
+          }
+        }
+      }
       m.direct = attackCount * strikeDamage();
+      for (final (_, effect, weight) in effects) {
+        if (effect.kind == Kind.strongHit && attackCount > 0) {
+          final chance = (weight * attackCount).clamp(0.0, 1.0);
+          m.direct += chance * (damageAt(effect.value) - damageAt(1)) * crit;
+        }
+      }
       var primaryArea = 0.0, secondaryArea = 0.0, piercingArea = 0.0;
       var primaryStatus = 0.0, secondaryStatus = 0.0;
       var incomingAttackFactor = 1.0;
@@ -413,6 +465,7 @@ class AverageSimulationEngine {
             break;
         }
       }
+      m.direct *= enemyDamageFactor;
       if (incomingAttackFactor < 1) {
         m.avoided +=
             hits *
@@ -421,6 +474,16 @@ class AverageSimulationEngine {
                   enemy.attack * incomingAttackFactor,
                   defense: fighter.defense,
                 ));
+      }
+      final incomingDamage = max(
+        0.0,
+        hits * CombatRules.hitDamage(enemy.attack, defense: fighter.defense) -
+            m.avoided,
+      );
+      for (final (_, effect, weight) in effects) {
+        if (effect.kind == Kind.reflect && effect.target == Target.self) {
+          m.counter += incomingDamage * effect.value.clamp(0.0, 1.0) * weight;
+        }
       }
       m.raw =
           m.direct +
@@ -526,6 +589,7 @@ class _Unit {
   final activations = <int, int>{};
   double hp;
   bool transformed = false, entered = false, dead = false;
+  int frontTurns = 0;
   final effects = <_Applied>[];
   final auraRolls = <int, (int, bool)>{};
   final activatedTeamGuards = <int>{};
@@ -676,6 +740,8 @@ class _Battle {
         entries();
         if (front(0) == null || front(1) == null) break;
         if (trace) note('${hpLabel(front(0)!)} · ${hpLabel(front(1)!)}');
+        front(0)!.frontTurns++;
+        front(1)!.frontTurns++;
         for (final side in [0, 1]) {
           for (final u in sides[side].where((u) => u.hp > 0 && !u.dead)) {
             u.metrics.turns++;
@@ -713,6 +779,11 @@ class _Battle {
           } else {
             strikeTurn(source, target);
           }
+          for (final status in source.effects.toList()) {
+            if (status.effect.kind == Kind.silence && --status.turns <= 0) {
+              source.effects.remove(status);
+            }
+          }
         }
         for (final side in [0, 1]) {
           events(side, Trigger.end);
@@ -723,7 +794,10 @@ class _Battle {
                 u.effects.remove(status);
                 continue;
               }
-              if (status.effect.kind.skipsTurn) continue;
+              if (status.effect.kind.skipsTurn ||
+                  status.effect.kind == Kind.silence) {
+                continue;
+              }
               if (status.effect.kind == Kind.burn ||
                   status.effect.kind == Kind.poison) {
                 harm(status.source, u, status.value, Kind.burn);
@@ -760,6 +834,11 @@ class _Battle {
   }
 
   bool eligible(_Unit source, Ability ability, {bool reserveHealing = false}) {
+    if (source.effects.any(
+      (status) => status.effect.kind == Kind.silence && _valid(status),
+    )) {
+      return false;
+    }
     if (ability.requiresWorldAlly &&
         !ability.hasRequiredAlly(
           source.card,
@@ -828,7 +907,12 @@ class _Battle {
     }
     for (final source in sides[unit.side]) {
       for (final (abilityIndex, ability) in source.abilities.indexed) {
-        if (kind == Kind.resist && source.hp > 0 && !source.dead) {
+        if (kind == Kind.resist &&
+            source.hp > 0 &&
+            !source.dead &&
+            !source.effects.any(
+              (status) => status.effect.kind == Kind.silence && _valid(status),
+            )) {
           for (final (effectIndex, effect) in ability.effects.indexed) {
             final key = (abilityIndex << 16) + effectIndex;
             if (effect.kind == Kind.teamGuardAfterLoss &&
@@ -900,6 +984,7 @@ class _Battle {
     Kind.critical,
     Kind.dodge,
     Kind.resist,
+    Kind.reflect,
     Kind.lifeSteal,
     Kind.initiative,
     Kind.rage,
@@ -929,6 +1014,7 @@ class _Battle {
         (synergy.attack, raid.multiplicative),
     for (final a in [
       ...modifiers(unit, Kind.attack),
+      ...modifiers(unit, Kind.attackOnce),
       ...modifiers(unit, Kind.growth),
     ])
       if (a.source != without)
@@ -957,6 +1043,7 @@ class _Battle {
     _Unit? opponent,
     _Attack? attack,
     bool allowCounter = false,
+    bool counterAttack = false,
     double? healthRatio,
     int? onlyAbility,
   }) {
@@ -972,6 +1059,12 @@ class _Battle {
         continue;
       }
       final regularEffects = eligible(source, a);
+      if (event == Trigger.turn &&
+          a.effects.any(
+            (e) => e.kind == Kind.attackOnce && source.frontTurns < e.stacks,
+          )) {
+        continue;
+      }
       if ((!regularEffects &&
               !(a.effects.any(a.healsFromReserve) &&
                   eligible(source, a, reserveHealing: true))) ||
@@ -981,6 +1074,7 @@ class _Battle {
       var activated = false;
       for (var j = 0; j < a.effects.length; j++) {
         final e = a.effects[j];
+        if (counterAttack && e.kind == Kind.strongHit) continue;
         if (e.kind == Kind.multiHit) continue;
         if (!regularEffects && !a.healsFromReserve(e)) continue;
         if (e.kind == Kind.heal && (source.hp <= 0 || source.dead)) continue;
@@ -991,7 +1085,12 @@ class _Battle {
         if (!roll(e.chance)) continue;
         final key = (i << 16) + j;
         if (attack != null &&
-            {Kind.area, Kind.pierce, Kind.critical}.contains(e.kind)) {
+            {
+              Kind.area,
+              Kind.pierce,
+              Kind.critical,
+              Kind.strongHit,
+            }.contains(e.kind)) {
           attack.effects.add(
             _Applied(
               Effect(e.kind, target: e.target),
@@ -1083,7 +1182,8 @@ class _Battle {
                 key,
                 value,
                 appliedAtEndOfTurn:
-                    e.kind == Kind.attackDown && event == Trigger.end
+                    (e.kind == Kind.attackDown && event == Trigger.end) ||
+                        e.kind == Kind.silence
                     ? turn
                     : null,
               )) {
@@ -1175,12 +1275,23 @@ class _Battle {
   }) {
     final attack = _Attack();
     if (counter == null || raid.counterCrit) {
-      fire(source, Trigger.before, opponent: target, attack: attack);
+      fire(
+        source,
+        Trigger.before,
+        opponent: target,
+        attack: attack,
+        counterAttack: counter != null,
+      );
     }
     if (counter == null && countAction) source.metrics.attacks++;
     final raw = CombatRules.hitDamage(
       power(source),
-      multiplier: counter ?? multiplier,
+      multiplier:
+          counter ??
+          multiplier *
+              attack.effects
+                  .where((a) => a.effect.kind == Kind.strongHit)
+                  .fold(1.0, (v, a) => v * a.value),
     );
     var critical = 1.0;
     if (counter == null || raid.counterCrit) {
@@ -1301,6 +1412,10 @@ class _Battle {
     bool deferDeath = false,
   }) {
     if (target.hp <= 0 || target.dead) return 0;
+    final reflectors =
+        kind == Kind.attack || kind == Kind.counter || kind == Kind.area
+        ? modifiers(target, Kind.reflect).toList()
+        : <_Applied>[];
     var amount = damage;
     for (final a in modifiers(target, Kind.resist)) {
       if (roll(a.effect.chance)) amount *= 1 - a.value.clamp(0, 1);
@@ -1325,7 +1440,7 @@ class _Battle {
         m.area += useful;
       case Kind.burn:
         m.status += useful;
-      case Kind.counter:
+      case Kind.counter || Kind.reflect:
         m.counter += useful;
       default:
         m.direct += useful;
@@ -1335,7 +1450,8 @@ class _Battle {
         '${source.card.name} inflige ${useful.round()} dégâts${kind == Kind.attack ? '' : ' (${kind.label.toLowerCase()})'} · ${hpLabel(target)}',
       );
     }
-    if (useful > 0 &&
+    if (kind != Kind.reflect &&
+        useful > 0 &&
         source.side != target.side &&
         !source.dead &&
         source.hp > 0 &&
@@ -1343,6 +1459,18 @@ class _Battle {
       for (final steal in modifiers(source, Kind.lifeSteal)) {
         if (roll(steal.effect.chance)) {
           heal(source, source, useful * steal.value.clamp(0.0, 1.0));
+        }
+      }
+    }
+    if (useful > 0 && source.hp > 0 && !source.dead) {
+      for (final reflector in reflectors) {
+        if (roll(reflector.effect.chance)) {
+          harm(
+            target,
+            source,
+            useful * reflector.value.clamp(0.0, 1.0),
+            Kind.reflect,
+          );
         }
       }
     }

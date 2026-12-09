@@ -92,12 +92,39 @@ class OwnedTeamOptimizer {
     List<LoadoutBonus> items = const [],
     LoadoutBonus? location,
     bool fillEquipment = false,
+    bool highPrecision = false,
+  }) => recommendTeams(
+    collection,
+    raid,
+    synergies,
+    currentOrder: currentOrder,
+    referenceMultiplier: referenceMultiplier,
+    items: items,
+    location: location,
+    fillEquipment: fillEquipment,
+    highPrecision: highPrecision,
+  ).firstOrNull;
+
+  List<OwnedTeamRecommendation> recommendTeams(
+    List<Fighter> collection,
+    Raid raid,
+    List<Synergy> synergies, {
+    List<String> currentOrder = const [],
+    double? referenceMultiplier,
+    List<LoadoutBonus> items = const [],
+    LoadoutBonus? location,
+    bool fillEquipment = false,
+    bool highPrecision = false,
+    int limit = 1,
+    bool includeAlternative = false,
+    double? enemyAttackOverride,
   }) {
+    if (limit <= 0) return [];
     final owned = collection
         .where((card) => card.owned)
         .map((card) => card.withEngraving())
         .toList();
-    if (owned.length < _teamSize) return null;
+    if (owned.length < _teamSize) return [];
     final ownedItems = items.where((item) => item.owned).toList();
     final itemCount = ownedItems.fold<int>(
       0,
@@ -117,11 +144,9 @@ class OwnedTeamOptimizer {
     final kits = _kits(fighters, raid);
     final lifeCache = <_LifeForecast, _LifeResult>{};
     // Keep the same opponent as different candidates are evaluated.
-    final enemyAttack = referenceEnemyAttack(
-      owned,
-      raid,
-      multiplier: referenceMultiplier,
-    );
+    final enemyAttack =
+        enemyAttackOverride ??
+        referenceEnemyAttack(owned, raid, multiplier: referenceMultiplier);
     final reserveHealers = enemyAttack > 0
         ? _placement.reserveHealers(owned, raid)
         : const <String>{};
@@ -163,7 +188,7 @@ class OwnedTeamOptimizer {
     final transformations = {
       for (final card in fighters.where(_placement.transforms)) card,
     };
-    const exhaustiveBudget = 20000;
+    final exhaustiveBudget = highPrecision ? 80000 : 20000;
     // Count distinct assignments without treating identical copies as different.
     var counts = <int>[1, 0, 0, 0, 0, 0];
     int choose(int n, int k) {
@@ -279,22 +304,30 @@ class OwnedTeamOptimizer {
         order.length == currentOrder.length &&
         order.indexed.every((entry) => entry.$2.id == currentOrder[entry.$1]);
 
+    int rank(_Scored a, _Scored b) {
+      final comparison = compare(a, b);
+      if (comparison != 0) return comparison;
+      final aCurrent = isCurrentOrder(a.placement.order);
+      final bCurrent = isCurrentOrder(b.placement.order);
+      if (aCurrent != bCurrent) return aCurrent ? -1 : 1;
+      return a.itemIds.length.compareTo(b.itemIds.length);
+    }
+
+    final bestTeams = <String, _Scored>{};
     void consider(_Scored scored) {
-      final previous = best;
-      if (previous == null) {
-        best = scored;
-        return;
+      final ids = scored.placement.order.map((card) => card.id).toList()
+        ..sort();
+      final key = ids.map((id) => '${id.length}:$id').join();
+      final previousTeam = bestTeams[key];
+      if (previousTeam == null || rank(scored, previousTeam) < 0) {
+        bestTeams[key] = scored;
+        if (!includeAlternative && bestTeams.length > limit) {
+          final worst = bestTeams.entries.toList()
+            ..sort((a, b) => rank(a.value, b.value));
+          bestTeams.remove(worst.last.key);
+        }
       }
-      final comparison = compare(scored, previous);
-      final currentPreferred = isCurrentOrder(scored.placement.order);
-      final previousCurrent = isCurrentOrder(previous.placement.order);
-      if (comparison < 0 ||
-          (comparison == 0 &&
-              (currentPreferred && !previousCurrent ||
-                  currentPreferred == previousCurrent &&
-                      scored.itemIds.length < previous.itemIds.length))) {
-        best = scored;
-      }
+      if (best == null || rank(scored, best!) < 0) best = scored;
     }
 
     final current = [for (final id in currentOrder) ?variants[id]?[null]];
@@ -362,10 +395,10 @@ class OwnedTeamOptimizer {
               (count) => count + 1,
               ifAbsent: () => 1,
             );
-            if (count > 8) continue;
+            if (count > (highPrecision ? 32 : 8)) continue;
           }
           prefixes.add((order: order, itemIds: candidate.itemIds));
-          if (prefixes.length == 64) break;
+          if (prefixes.length == (highPrecision ? 256 : 64)) break;
         }
       }
       for (final order in prefixes.expand(extensions)) {
@@ -392,7 +425,7 @@ class OwnedTeamOptimizer {
 
         final contenders = scoredOrders.values.toList()..sort(compare);
         final orders = {
-          for (final contender in contenders.take(4))
+          for (final contender in contenders.take(highPrecision ? 16 : 4))
             orderKey(contender.placement.order): contender.placement.order,
           if (eligibleCurrent) orderKey(current): current,
           orderKey(best!.placement.order): best!.placement.order,
@@ -449,15 +482,60 @@ class OwnedTeamOptimizer {
         considerCandidate((order: order, itemIds: winner.itemIds));
       }
     }
-    final (:placement, :attacks, :itemIds, misplacedSupportItems: _) = best!;
-    return OwnedTeamRecommendation(
-      placement,
-      attacks,
+    final ranked = bestTeams.values.toList()..sort(rank);
+    OwnedTeamRecommendation convert(_Scored scored) => OwnedTeamRecommendation(
+      scored.placement,
+      scored.attacks,
       enemyAttack,
       evaluated,
       exhaustive,
-      itemIds,
+      scored.itemIds,
     );
+    final results = ranked.take(limit).map(convert).toList();
+    if (includeAlternative && ranked.length > limit) {
+      final winnerIds = results.first.placement.order
+          .map((card) => card.id)
+          .toSet();
+      int overlap(OwnedTeamRecommendation team) => team.placement.order
+          .where((card) => winnerIds.contains(card.id))
+          .length;
+      String composition(OwnedTeamRecommendation team) {
+        final ids = team.placement.order.map((card) => card.id).toList()
+          ..sort();
+        return ids.map((id) => '${id.length}:$id').join();
+      }
+
+      final used = results.map(composition).toSet();
+      final candidates = ranked.skip(limit).map(convert).toList();
+      final others = collection
+          .where((card) => card.owned && !winnerIds.contains(card.id))
+          .toList();
+      if (others.length >= _teamSize) {
+        candidates.addAll(
+          recommendTeams(
+            others,
+            raid,
+            synergies,
+            currentOrder: currentOrder,
+            referenceMultiplier: referenceMultiplier,
+            items: items,
+            location: location,
+            fillEquipment: fillEquipment,
+            highPrecision: highPrecision,
+            limit: limit + 1,
+            enemyAttackOverride: enemyAttack,
+          ).where((team) => !used.contains(composition(team))),
+        );
+      }
+      candidates.sort((a, b) {
+        final difference = overlap(a).compareTo(overlap(b));
+        return difference != 0
+            ? difference
+            : PlacementEngine.compareEstimates(a.placement, b.placement);
+      });
+      if (candidates.isNotEmpty) results.add(candidates.first);
+    }
+    return results;
   }
 
   static bool _supportsFromReserve(Ability ability) =>
@@ -642,6 +720,75 @@ class OwnedTeamOptimizer {
           ? maxAttacks
           : max(1.0, (hp / incoming - 1e-9).ceilToDouble());
       final baseTurns = baseHitCount.clamp(1.0, maxAttacks);
+      final enemyKit = enemy.withCopiedOpponentAbility(card.abilities);
+      final enemySilence = CombatRules.silenceCoverage(
+        effectiveCard.abilities,
+        baseTurns,
+        targetActsFirst: enemyFirst,
+      );
+      final enemyCriticals = <CriticalRoll>[];
+      final enemyMultihits = <StrikePattern>[];
+      var enemyAttackBonus = 0.0;
+      for (final ability in enemyKit.abilities) {
+        for (final effect in ability.effects) {
+          final chance = (ability.chance * effect.chance * (1 - enemySilence))
+              .clamp(0.0, 1.0);
+          if (effect.target != Target.self) continue;
+          if (effect.kind == Kind.critical &&
+              {
+                Trigger.before,
+                Trigger.active,
+                Trigger.alive,
+              }.contains(ability.trigger)) {
+            enemyCriticals.add((
+              multiplier: max(1.0, effect.value),
+              chance: chance,
+            ));
+          } else if (effect.kind == Kind.multiHit &&
+              ability.trigger == Trigger.before) {
+            enemyMultihits.add((
+              strikes: effect.stacks,
+              strength: effect.value,
+              chance: chance,
+            ));
+          } else if (effect.kind == Kind.attack &&
+              {Trigger.active, Trigger.alive}.contains(ability.trigger)) {
+            enemyAttackBonus += effect.value * chance;
+          }
+        }
+      }
+      if (incoming > 0) {
+        pressure *=
+            CombatRules.expectedActionDamage(
+              enemyAttack * max(0, 1 + enemyAttackBonus),
+              card.defense,
+              CombatRules.strikePatterns(enemyMultihits),
+              enemyCriticals,
+            ) /
+            incoming;
+      }
+      for (final ability in enemyKit.abilities) {
+        if (!{Trigger.active, Trigger.alive}.contains(ability.trigger)) {
+          continue;
+        }
+        for (final effect in ability.effects) {
+          if (effect.kind != Kind.reflect || effect.target != Target.self) {
+            continue;
+          }
+          final dealt = (directDamage ??= _placement.damagePerAction(
+            order,
+            transformed: transformed,
+            synergies: synergies,
+            raid: raid,
+          ))[card.id]!;
+          pressure +=
+              dealt *
+              effect.value.clamp(0.0, 1.0) *
+              ability.chance *
+              effect.chance *
+              (1 - enemySilence);
+        }
+      }
       for (final (sourcePosition, source) in order.indexed) {
         for (final (ability, effect) in kits[source]!) {
           if (!ability.hasRequiredAlly(source, living)) continue;

@@ -43,6 +43,10 @@ const _pierceColumn = 'Percée (%)';
 const _copyColumn = 'Copie adverse';
 const _rageColumn = 'Rage (%)';
 const _teamGuardColumn = 'Protection après perte (%)';
+const _silenceColumn = 'Silence';
+const _strongHitColumn = 'Première frappe (%)';
+const _reflectColumn = 'Renvoi de dégâts (%)';
+const _attackOnceColumn = 'Boost d’attaque une fois (%)';
 
 List<CatalogAbility> parseAbilitySheet(String csv) {
   final rows = _readCsv(csv);
@@ -58,6 +62,10 @@ List<CatalogAbility> parseAbilitySheet(String csv) {
     if (rows.first.contains(_copyColumn)) _copyColumn,
     if (rows.first.contains(_rageColumn)) _rageColumn,
     if (rows.first.contains(_teamGuardColumn)) _teamGuardColumn,
+    if (rows.first.contains(_silenceColumn)) _silenceColumn,
+    if (rows.first.contains(_strongHitColumn)) _strongHitColumn,
+    if (rows.first.contains(_reflectColumn)) _reflectColumn,
+    if (rows.first.contains(_attackOnceColumn)) _attackOnceColumn,
   ]);
   if (abilities.isEmpty) throw const FormatException('Le catalogue est vide.');
 
@@ -170,7 +178,19 @@ Effect Function(Map<String, double>) _buildEffect(
   final hasCopy = row.cells[_copyColumn]?.isNotEmpty ?? false;
   final hasRage = row.cells[_rageColumn]?.isNotEmpty ?? false;
   final hasTeamGuard = row.cells[_teamGuardColumn]?.isNotEmpty ?? false;
-  final kind = hasInitiative
+  final hasSilence = row.cells[_silenceColumn]?.isNotEmpty ?? false;
+  final hasStrongHit = row.cells[_strongHitColumn]?.isNotEmpty ?? false;
+  final hasReflect = row.cells[_reflectColumn]?.isNotEmpty ?? false;
+  final hasAttackOnce = row.cells[_attackOnceColumn]?.isNotEmpty ?? false;
+  final kind = hasAttackOnce
+      ? Kind.attackOnce
+      : hasReflect
+      ? Kind.reflect
+      : hasSilence
+      ? Kind.silence
+      : hasStrongHit
+      ? Kind.strongHit
+      : hasInitiative
       ? Kind.initiative
       : hasLifeSteal
       ? Kind.lifeSteal
@@ -191,7 +211,13 @@ Effect Function(Map<String, double>) _buildEffect(
     fallback: StackRule.refresh,
   );
   final value = row.value(
-    hasLifeSteal
+    hasAttackOnce
+        ? _attackOnceColumn
+        : hasReflect
+        ? _reflectColumn
+        : hasStrongHit
+        ? _strongHitColumn
+        : hasLifeSteal
         ? _lifeStealColumn
         : hasPierce
         ? _pierceColumn

@@ -8,6 +8,52 @@ class CombatRules {
   static const attackShare = .30;
   static const enemyAttackMultiplier = 1.05;
 
+  // Expected share of target actions during which a recurring silence is active.
+  static double silenceCoverage(
+    List<Ability> abilities,
+    double actions, {
+    bool targetActsFirst = false,
+  }) {
+    if (actions <= 0) return 0;
+    var unsilenced = 1.0;
+    for (final ability in abilities) {
+      for (final effect in ability.effects) {
+        if (effect.kind != Kind.silence ||
+            effect.turns <= 0 ||
+            !{Target.enemy, Target.enemies}.contains(effect.target)) {
+          continue;
+        }
+        final chance = (ability.chance * effect.chance).clamp(0.0, 1.0);
+        final recurring = {
+          Trigger.before,
+          Trigger.after,
+          Trigger.turn,
+          Trigger.hit,
+        }.contains(ability.trigger);
+        final delayed =
+            targetActsFirst &&
+            {
+              Trigger.before,
+              Trigger.after,
+              Trigger.hit,
+            }.contains(ability.trigger);
+        final available = max(0.0, actions - (delayed ? 1 : 0));
+        final ticks = recurring
+            ? refreshedEffectTurns(
+                available,
+                effect.turns,
+                chance,
+                limit: ability.limit,
+                chancePerStrike: chance,
+                patterns: fighterStrikePatterns(abilities).toList(),
+              )
+            : min(available, effect.turns.toDouble()) * chance;
+        unsilenced *= 1 - (ticks / actions).clamp(0.0, 1.0);
+      }
+    }
+    return 1 - unsilenced;
+  }
+
   static double hitDamage(
     double attack, {
     double multiplier = 1,
@@ -215,12 +261,15 @@ enum Kind {
   critical('Critique'),
   dodge('Esquive'),
   resist('Résistance'),
+  reflect('Renvoi de dégâts'),
   area('Zone'),
   pierce('Percée'),
   burn('Brûlure'),
   poison('Poison'),
   freeze('Gel'),
   stun('Étourdissement'),
+  silence('Silence'),
+  strongHit('Frappe renforcée'),
   controlResist('Résistance au gel et à l’étourdissement'),
   multiHit('Coups multiples'),
   heal('Soin'),
@@ -233,6 +282,7 @@ enum Kind {
   revive('Résurrection'),
   transform('Transformation'),
   attack('Bonus d’ATK'),
+  attackOnce('Boost d’attaque une fois'),
   attackDown('Réduction d’ATK'),
   growth('ATK progressive'),
   counter('Contre-attaque'),
@@ -325,6 +375,8 @@ class Effect {
       Kind.transform => '',
       Kind.initiative => ' · Frappe toujours en premier',
       Kind.copyOpponent => ' · Copie une capacité à l’entrée',
+      Kind.attackOnce =>
+        ' · +${_formatAttackReduction(value)} % dès le tour $stacks en première ligne',
       Kind.multiHit =>
         ' · $stacks coups à ${_formatAttackReduction(value)} % de l’ATK',
       Kind.heal ||
@@ -334,6 +386,7 @@ class Effect {
       Kind.shield => ' ${_formatAttackReduction(value)} % (${basis.label})',
       Kind.lifeSteal =>
         ' ${_formatAttackReduction(value)} % des dégâts infligés',
+      Kind.reflect => ' ${_formatAttackReduction(value)} % des dégâts reçus',
       Kind.attackDown ||
       Kind.controlResist => ' ${_formatAttackReduction(value)} %',
       _ => ' ${(100 * value).toStringAsFixed(0)} %',
@@ -413,6 +466,34 @@ class Ability {
   final bool transformed, requiresWorldAlly;
   final String? catalogId;
   final Map<String, double> catalogValues;
+
+  Ability normalizedCatalog() {
+    if (catalogId != 'healAlly' && catalogId != 'healTeam') return this;
+    return Ability(
+      name,
+      trigger,
+      [
+        for (final effect in effects)
+          if (effect.kind == Kind.heal)
+            Effect.fromJson({
+              ...effect.toJson(),
+              'chance': 1.0,
+              if (catalogId == 'healTeam') 'basis': Basis.health.name,
+            })
+          else
+            effect,
+      ],
+      chance: 1,
+      limit: limit,
+      threshold: threshold,
+      presence: presence,
+      transformed: transformed,
+      requiresWorldAlly: requiresWorldAlly,
+      catalogId: catalogId,
+      catalogValues: {...catalogValues}..remove('chance'),
+    );
+  }
+
   bool hasRequiredAlly(Fighter source, Iterable<Fighter> living) =>
       !requiresWorldAlly ||
       living.any((ally) => ally.id != source.id && ally.isFrom(source.world));
@@ -468,7 +549,7 @@ class Ability {
     requiresWorldAlly: j['requiresWorldAlly'] == true,
     catalogId: j['catalogId'],
     catalogValues: numbers(j['catalogValues']),
-  );
+  ).normalizedCatalog();
 }
 
 class LoadoutBonus {
@@ -583,6 +664,55 @@ class LoadoutBonus {
   );
 }
 
+enum EvolutionStage {
+  none('Aucune', 0),
+  awakening('Éveil', .10),
+  radiance('Éclat', .20),
+  ascension('Ascension', .30);
+
+  const EvolutionStage(this.label, this.bonus);
+  final String label;
+  final double bonus;
+}
+
+enum EngravingType {
+  none('Aucune'),
+  attack('ATK'),
+  hp('PV'),
+  ability('Capacité');
+
+  const EngravingType(this.label);
+  final String label;
+}
+
+// Values are percentages; the middle values for SS and SSS use the midpoint.
+const engravingGrades = <String, double>{
+  'F-': .8,
+  'F': 1,
+  'F+': 1.2,
+  'D-': 1.35,
+  'D': 1.5,
+  'D+': 1.65,
+  'C-': 1.85,
+  'C': 2,
+  'C+': 2.15,
+  'B-': 2.35,
+  'B': 2.5,
+  'B+': 2.65,
+  'A-': 2.85,
+  'A': 3,
+  'A+': 3.15,
+  'S-': 3.35,
+  'S': 3.5,
+  'S+': 3.65,
+  'SS-': 3.85,
+  'SS': 4.075,
+  'SS+': 4.3,
+  'SSS-': 4.6,
+  'SSS': 4.8,
+  'SSS+': 5,
+};
+
 class Fighter {
   const Fighter(
     this.id,
@@ -597,13 +727,33 @@ class Fighter {
     this.abilities = const [],
     this.averages = const {},
     this.positions = const {},
+    this.engravingType = EngravingType.none,
+    this.engravingGrade,
     this.engravingAbility = 0,
     this.engravingAttack = 0,
     this.engravingHp = 0,
     this.engravingApplied = false,
+    this.evolution = EvolutionStage.none,
+    this.evolutionApplied = false,
   });
+  final EngravingType engravingType;
+  final String? engravingGrade;
   final double engravingAbility, engravingAttack, engravingHp;
-  final bool engravingApplied;
+  double get engravingRate => (engravingGrades[engravingGrade] ?? 0) / 100;
+  double get engravingAttackRate => switch (engravingType) {
+    EngravingType.attack => engravingRate,
+    EngravingType.hp => -engravingRate,
+    EngravingType.ability => -engravingRate / 2,
+    EngravingType.none => 0,
+  };
+  double get engravingHpRate => switch (engravingType) {
+    EngravingType.attack => -engravingRate,
+    EngravingType.hp => engravingRate,
+    EngravingType.ability => -engravingRate / 2,
+    EngravingType.none => 0,
+  };
+  final bool engravingApplied, evolutionApplied;
+  final EvolutionStage evolution;
   final String id, name, world, rarity, art;
   final double attack, defense;
   final bool owned;
@@ -612,11 +762,17 @@ class Fighter {
   bool isFrom(String world) =>
       this.world.trim().toLowerCase() == world.trim().toLowerCase();
   Fighter withCopiedOpponentAbility(List<Ability> opponentAbilities) {
-    final hasCopy = abilities.any(
-      (ability) =>
-          ability.effects.any((effect) => effect.kind == Kind.copyOpponent),
+    final copy = abilities
+        .where(
+          (ability) =>
+              ability.trigger == Trigger.entry &&
+              ability.effects.any((effect) => effect.kind == Kind.copyOpponent),
+        )
+        .firstOrNull;
+    if (copy == null) return this;
+    final copyEffect = copy.effects.firstWhere(
+      (effect) => effect.kind == Kind.copyOpponent,
     );
-    if (!hasCopy) return this;
     final copied = opponentAbilities
         .where(
           (ability) =>
@@ -626,7 +782,12 @@ class Fighter {
               ),
         )
         .firstOrNull;
-    return copied == null ? this : withLoadout(abilities: [copied]);
+    if (copied == null) return this;
+    final weighted = Ability.fromJson({
+      ...copied.toJson(),
+      'chance': copied.chance * copy.chance * copyEffect.chance,
+    });
+    return withLoadout(abilities: [weighted]);
   }
 
   final List<Ability> abilities;
@@ -659,12 +820,32 @@ class Fighter {
     ].join(' · ');
   }
 
+  Fighter withEvolution() {
+    if (evolutionApplied || evolution == EvolutionStage.none) return this;
+    final multiplier = 1 + evolution.bonus;
+    return _copy(
+      attack: attack * multiplier,
+      hp: maxHp * multiplier,
+      defense: defense * multiplier,
+      evolutionApplied: true,
+    );
+  }
+
   Fighter withEngraving() {
+    if (!evolutionApplied && evolution != EvolutionStage.none) {
+      return withEvolution().withEngraving();
+    }
     if (engravingApplied ||
-        (engravingAbility == 0 && engravingAttack == 0 && engravingHp == 0)) {
+        (engravingAbility == 0 &&
+            engravingAttack == 0 &&
+            engravingHp == 0 &&
+            engravingRate == 0)) {
       return this;
     }
-    final factor = 1 + engravingAbility;
+    final factor =
+        1 +
+        engravingAbility +
+        (engravingType == EngravingType.ability ? engravingRate * 2 : 0);
     double chance(double value) =>
         value >= 1 ? value : (value * factor).clamp(0.0, 1.0);
     Effect boost(Effect e) {
@@ -697,8 +878,8 @@ class Fighter {
     }
 
     return _copy(
-      attack: max(0, attack + engravingAttack),
-      hp: max(1, maxHp + engravingHp),
+      attack: max(0, attack * (1 + engravingAttackRate) + engravingAttack),
+      hp: max(1, maxHp * (1 + engravingHpRate) + engravingHp),
       abilities: [
         for (final a in abilities)
           Ability(
@@ -746,24 +927,30 @@ class Fighter {
     List<Ability>? abilities,
     double? attack,
     double? hp,
+    double? defense,
     bool? engravingApplied,
+    bool? evolutionApplied,
   }) => Fighter(
     id ?? this.id,
     name ?? this.name,
     world,
     attack ?? this.attack,
     hp: hp ?? this.hp,
-    defense: defense,
+    defense: defense ?? this.defense,
     rarity: rarity,
     art: art ?? this.art,
     owned: owned ?? this.owned,
     abilities: abilities ?? this.abilities,
     averages: averages,
     positions: positions,
+    engravingType: engravingType,
+    engravingGrade: engravingGrade,
     engravingAbility: engravingAbility,
     engravingAttack: engravingAttack,
     engravingHp: engravingHp,
     engravingApplied: engravingApplied ?? this.engravingApplied,
+    evolution: evolution,
+    evolutionApplied: evolutionApplied ?? this.evolutionApplied,
   );
 
   Json toJson() => {
@@ -779,6 +966,10 @@ class Fighter {
     'abilities': abilities.map((a) => a.toJson()).toList(),
     'averages': averages,
     'positions': positions.map((k, v) => MapEntry('$k', v)),
+    if (evolution != EvolutionStage.none) 'evolution': evolution.name,
+    if (engravingType != EngravingType.none)
+      'engravingType': engravingType.name,
+    if (engravingGrade != null) 'engravingGrade': engravingGrade,
     if (engravingAbility != 0) 'engravingAbility': engravingAbility,
     if (engravingAttack != 0) 'engravingAttack': engravingAttack,
     if (engravingHp != 0) 'engravingHp': engravingHp,
@@ -796,6 +987,17 @@ class Fighter {
     abilities: decodeList(j['abilities'], Ability.fromJson),
     averages: numbers(j['averages']),
     positions: positionNumbers(j['positions']),
+    evolution:
+        EvolutionStage.values
+            .where((stage) => stage.name == j['evolution'])
+            .firstOrNull ??
+        EvolutionStage.none,
+    engravingType:
+        EngravingType.values
+            .where((type) => type.name == j['engravingType'])
+            .firstOrNull ??
+        EngravingType.none,
+    engravingGrade: j['engravingGrade'] as String?,
     engravingAbility: number(j, 'engravingAbility', 0),
     engravingAttack: number(j, 'engravingAttack', 0),
     engravingHp: number(j, 'engravingHp', 0),

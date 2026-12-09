@@ -147,14 +147,24 @@ class _LoadoutTabState extends ConsumerState<LoadoutTab> {
                               if (entry.rarity.isNotEmpty) entry.rarity,
                             ].join(' · '),
                     ),
-                    if (!locations)
+                    if (!locations) ...[
+                      const SizedBox(height: 8),
                       FilterChip(
                         key: ValueKey('owned-item-${entry.id}'),
                         label: const Text('Possédé'),
+                        avatar: Icon(
+                          entry.owned
+                              ? Icons.check_box
+                              : Icons.check_box_outline_blank,
+                          size: 18,
+                        ),
+                        showCheckmark: false,
                         selected: entry.owned,
                         onSelected: (value) =>
                             setQuantity(entry, value ? 1 : 0),
+                        visualDensity: VisualDensity.compact,
                       ),
+                    ],
                     if (!locations && entry.owned)
                       Row(
                         mainAxisSize: MainAxisSize.min,

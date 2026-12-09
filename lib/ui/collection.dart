@@ -7,6 +7,7 @@ import '../domain/models.dart';
 import 'common.dart';
 import 'ability_catalog.dart';
 import 'loadout.dart';
+import 'portrait_crop.dart';
 
 class CollectionScreen extends StatelessWidget {
   const CollectionScreen({this.initialTab = 0, super.key});
@@ -237,7 +238,7 @@ class _CollectionScreenState extends ConsumerState<_CharactersTab> {
           builder: (context, box) {
             final cols = box.maxWidth > 840
                 ? 3
-                : box.maxWidth > 540
+                : box.maxWidth >= 300
                 ? 2
                 : 1;
             final width = (box.maxWidth - (cols - 1) * 12) / cols;
@@ -253,54 +254,22 @@ class _CollectionScreenState extends ConsumerState<_CharactersTab> {
                       child: InkWell(
                         onTap: () => edit(f),
                         child: Padding(
-                          padding: const EdgeInsets.all(14),
+                          padding: const EdgeInsets.all(10),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  FighterGlyph(f, size: 52),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          f.name,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 18,
-                                          ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        Text(
-                                          [
-                                            f.world,
-                                            if (f.rarity.isNotEmpty) f.rarity,
-                                          ].join(' · '),
-                                          style: const TextStyle(color: muted),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        FilterChip(
-                                          key: ValueKey('owned-${f.id}'),
-                                          label: const Text('Possédé'),
-                                          avatar: Icon(
-                                            f.owned
-                                                ? Icons.check_box
-                                                : Icons.check_box_outline_blank,
-                                          ),
-                                          showCheckmark: false,
-                                          selected: f.owned,
-                                          onSelected: (value) =>
-                                              markOwned(f, value),
-                                          visualDensity: VisualDensity.compact,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                  FighterGlyph(f, size: 40),
                                   PopupMenuButton<String>(
                                     tooltip: 'Actions pour ${f.name}',
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 40,
+                                      minHeight: 40,
+                                    ),
                                     onSelected: (v) => menu(v, f),
                                     itemBuilder: (_) => const [
                                       PopupMenuItem(
@@ -319,35 +288,78 @@ class _CollectionScreenState extends ConsumerState<_CharactersTab> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 14),
+                              const SizedBox(height: 6),
                               Text(
-                                '${fmt(f.attack)} ATK  ·  ${fmt(f.maxHp)} PV${f.hp == null ? ' estimés' : ''}',
-                                style: const TextStyle(
-                                  color: mint,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 7),
-                              Text(
-                                f.role,
+                                f.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: muted),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
                               ),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: [
-                                  for (final a in f.abilities.take(3))
-                                    Tooltip(
-                                      message: a.description,
-                                      child: Chip(
-                                        label: Text(a.name),
-                                        visualDensity: VisualDensity.compact,
+                              Text(
+                                [
+                                  f.world,
+                                  if (f.rarity.isNotEmpty) f.rarity,
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight:
+                                      MediaQuery.textScalerOf(
+                                            context,
+                                          ).scale(16) *
+                                          3 +
+                                      4,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${fmt(f.withEvolution().attack)} ATK · ${fmt(f.withEvolution().maxHp)} PV${f.hp == null ? ' estimés' : ''}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: mint,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
                                       ),
                                     ),
-                                ],
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      f.role.isEmpty ? '\u200b' : f.role,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              FilterChip(
+                                key: ValueKey('owned-${f.id}'),
+                                label: const Text('Possédé'),
+                                avatar: Icon(
+                                  f.owned
+                                      ? Icons.check_box
+                                      : Icons.check_box_outline_blank,
+                                  size: 18,
+                                ),
+                                showCheckmark: false,
+                                selected: f.owned,
+                                onSelected: (value) => markOwned(f, value),
+                                visualDensity: VisualDensity.compact,
                               ),
                             ],
                           ),
@@ -374,17 +386,14 @@ class FighterEditor extends StatefulWidget {
 
 class _FighterEditorState extends State<FighterEditor> {
   final form = GlobalKey<FormState>();
-  late String name,
-      attack,
-      hp,
-      rarity,
-      art,
-      engravingAbility,
-      engravingAttack,
-      engravingHp;
+  late String name, attack, hp, rarity, art;
   late final TextEditingController world;
   final worldFocus = FocusNode();
   late bool owned;
+  late EvolutionStage evolution;
+  late EngravingType engravingType;
+  late String engravingGrade;
+  late bool keepLegacyEngraving;
   late final List<Ability> abilities;
   @override
   void initState() {
@@ -397,9 +406,16 @@ class _FighterEditorState extends State<FighterEditor> {
     rarity = f?.rarity ?? '';
     art = f?.art ?? '';
     owned = f?.owned ?? false;
-    engravingAbility = ((f?.engravingAbility ?? 0) * 100).toString();
-    engravingAttack = (f?.engravingAttack ?? 0).toString();
-    engravingHp = (f?.engravingHp ?? 0).toString();
+    evolution = f?.evolution ?? EvolutionStage.none;
+    engravingType = f?.engravingType ?? EngravingType.none;
+    engravingGrade = engravingGrades.containsKey(f?.engravingGrade)
+        ? f!.engravingGrade!
+        : 'F-';
+    keepLegacyEngraving =
+        f != null &&
+        (f.engravingAbility != 0 ||
+            f.engravingAttack != 0 ||
+            f.engravingHp != 0);
     abilities = [...?f?.abilities];
   }
 
@@ -418,7 +434,11 @@ class _FighterEditorState extends State<FighterEditor> {
       );
       if (file == null) return;
       final bytes = await file.readAsBytes();
-      if (mounted) setState(() => art = base64Encode(bytes));
+      if (!mounted) return;
+      final cropped = await cropPortrait(context, bytes);
+      if (mounted && cropped != null) {
+        setState(() => art = base64Encode(cropped));
+      }
     } catch (_) {
       if (mounted) toast(context, 'Impossible d’ouvrir cette image.');
     }
@@ -531,27 +551,78 @@ class _FighterEditorState extends State<FighterEditor> {
           value: owned,
           onChanged: (value) => setState(() => owned = value),
         ),
+        const Section('Évolution'),
+        DropdownButtonFormField<EvolutionStage>(
+          isExpanded: true,
+          initialValue: evolution,
+          decoration: const InputDecoration(labelText: 'Stade d’évolution'),
+          items: [
+            for (final stage in EvolutionStage.values)
+              DropdownMenuItem(
+                value: stage,
+                child: Text(
+                  stage == EvolutionStage.none
+                      ? stage.label
+                      : '${stage.label} · +${(stage.bonus * 100).round()} %',
+                ),
+              ),
+          ],
+          onChanged: (value) => setState(() => evolution = value!),
+        ),
         const Section('Gravure'),
-        Field(
-          'Bonus de capacité (%)',
-          value: engravingAbility,
-          validation: Validation.number,
-          onChanged: (v) => engravingAbility = v,
+        if (keepLegacyEngraving) ...[
+          const Text(
+            'Les anciennes valeurs de gravure sont conservées. Choisissez un type pour les remplacer.',
+          ),
+          const SizedBox(height: 12),
+        ],
+        DropdownButtonFormField<EngravingType>(
+          isExpanded: true,
+          initialValue: engravingType,
+          decoration: const InputDecoration(labelText: 'Type de gravure'),
+          items: [
+            for (final type in EngravingType.values)
+              DropdownMenuItem(value: type, child: Text(type.label)),
+          ],
+          onChanged: (value) => setState(() {
+            engravingType = value!;
+            keepLegacyEngraving = false;
+          }),
         ),
-        Field(
-          'Bonus ATK (valeur fixe)',
-          value: engravingAttack,
-          validation: Validation.number,
-          min: double.negativeInfinity,
-          onChanged: (v) => engravingAttack = v,
-        ),
-        Field(
-          'Bonus PV (valeur fixe)',
-          value: engravingHp,
-          validation: Validation.number,
-          min: double.negativeInfinity,
-          onChanged: (v) => engravingHp = v,
-        ),
+        if (engravingType != EngravingType.none) ...[
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: engravingGrade,
+            decoration: const InputDecoration(labelText: 'Grade de gravure'),
+            items: [
+              for (final grade in engravingGrades.keys)
+                DropdownMenuItem(value: grade, child: Text(grade)),
+            ],
+            onChanged: (value) => setState(() => engravingGrade = value!),
+          ),
+          Builder(
+            builder: (context) {
+              final rate = engravingGrades[engravingGrade]!;
+              String pct(double value) => value
+                  .toStringAsFixed(4)
+                  .replaceFirst(RegExp(r'\.?0+$'), '')
+                  .replaceAll('.', ',');
+              final description = switch (engravingType) {
+                EngravingType.attack =>
+                  '+${pct(rate)} % ATK · −${pct(rate)} % PV',
+                EngravingType.hp => '+${pct(rate)} % PV · −${pct(rate)} % ATK',
+                EngravingType.ability =>
+                  '+${pct(rate * 2)} % capacité · −${pct(rate / 2)} % ATK et PV',
+                EngravingType.none => '',
+              };
+              return Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(description),
+              );
+            },
+          ),
+        ],
         const Section('Capacités'),
         for (var i = 0; i < abilities.length; i++)
           Card(
@@ -597,10 +668,21 @@ class _FighterEditorState extends State<FighterEditor> {
                 rarity: rarity.trim(),
                 art: art,
                 owned: owned,
+                evolution: evolution,
                 abilities: abilities,
-                engravingAbility: parseNumber(engravingAbility)! / 100,
-                engravingAttack: parseNumber(engravingAttack)!,
-                engravingHp: parseNumber(engravingHp)!,
+                engravingType: engravingType,
+                engravingGrade: engravingType == EngravingType.none
+                    ? null
+                    : engravingGrade,
+                engravingAbility: keepLegacyEngraving
+                    ? widget.fighter!.engravingAbility
+                    : 0,
+                engravingAttack: keepLegacyEngraving
+                    ? widget.fighter!.engravingAttack
+                    : 0,
+                engravingHp: keepLegacyEngraving
+                    ? widget.fighter!.engravingHp
+                    : 0,
                 averages: widget.fighter?.averages ?? const {},
                 positions: widget.fighter?.positions ?? const {},
               ),

@@ -119,15 +119,44 @@ class AbilityCatalogStore extends StateNotifier<CatalogStatus> {
 
 List<CatalogAbility> _parseCatalog(String csv, Uri source) {
   final abilities = parseAbilitySheet(csv);
-  if (source != _defaultExport) return abilities;
-
-  final multiHit = CatalogAbility.builtIn.singleWhere(
-    (entry) => entry.id == AbilityType.multiHit.name,
-  );
-  final index = abilities.indexWhere((entry) => entry.id == multiHit.id);
-  if (index < 0) return List.unmodifiable([...abilities, multiHit]);
-  if (abilities[index].hasEffects) return abilities;
-  return List.unmodifiable(abilities.toList()..[index] = multiHit);
+  final merged = abilities.toList();
+  for (var index = 0; index < merged.length; index++) {
+    final entry = merged[index];
+    final preset = entry.preset;
+    if ((entry.id == 'healAlly' || entry.id == 'healTeam') &&
+        preset != null &&
+        preset.fields.any((field) => field.key == 'chance')) {
+      merged[index] = CatalogAbility(
+        entry.id,
+        entry.label,
+        AbilityPreset([
+          for (final field in preset.fields)
+            if (field.key != 'chance') field,
+        ], (values) => preset.build({...values, 'chance': 100})),
+        hasEffects: entry.hasEffects,
+      );
+    }
+  }
+  if (source != _defaultExport) return List.unmodifiable(merged);
+  for (final type in [
+    AbilityType.multiHit,
+    AbilityType.silence,
+    AbilityType.entrySilence,
+    AbilityType.strongHit,
+    AbilityType.reflect,
+    AbilityType.attackOnce,
+  ]) {
+    final builtIn = CatalogAbility.builtIn.singleWhere(
+      (entry) => entry.id == type.name,
+    );
+    final index = merged.indexWhere((entry) => entry.id == builtIn.id);
+    if (index < 0) {
+      merged.add(builtIn);
+    } else if (!merged[index].hasEffects) {
+      merged[index] = builtIn;
+    }
+  }
+  return List.unmodifiable(merged);
 }
 
 Uri _exportUri(String input) {

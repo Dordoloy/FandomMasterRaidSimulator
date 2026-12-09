@@ -52,6 +52,158 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'un ancien catalogue en cache masque la chance et corrige le soin d’équipe',
+    () async {
+      final first = List<String>.filled(32, '');
+      first[0] = 'healTeam';
+      first[1] = 'Soin équipe';
+      first[2] = 'turn';
+      first[3] = 'team';
+      first[4] = r'$chance%';
+      first[10] = 'healTeam';
+      first[11] = 'power';
+      first[12] = 'Soin ATK';
+      first[13] = '0';
+      first[14] = '100';
+      first[19] = 'healTeam';
+      first[20] = 'heal';
+      first[21] = 'allies';
+      first[22] = 'attack';
+      first[23] = r'$power%';
+      final second = List<String>.filled(32, '');
+      second[10] = 'healTeam';
+      second[11] = 'chance';
+      second[12] = 'Chance';
+      second[13] = '0';
+      second[14] = '100';
+      final csv = '$_headers\n${first.join(',')}\n${second.join(',')}';
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = AbilityCatalogStore(
+        prefs,
+        client: () =>
+            MockClient((_) async => http.Response.bytes(utf8.encode(csv), 200)),
+      );
+      addTearDown(store.dispose);
+      await store.refresh();
+      expect(store.state.error, isNull);
+      final model = store.state.snapshot.abilities.singleWhere(
+        (a) => a.id == 'healTeam',
+      );
+      expect(model.preset!.fields.map((f) => f.key), ['power']);
+      final ability = model.create({'power': 3});
+      expect(ability.chance, 1);
+      expect(ability.effects.single.basis, Basis.health);
+      final reopened = AbilityCatalogStore(prefs);
+      addTearDown(reopened.dispose);
+      expect(
+        reopened.state.snapshot.abilities
+            .singleWhere((a) => a.id == 'healTeam')
+            .preset!
+            .fields
+            .map((f) => f.key),
+        ['power'],
+      );
+    },
+  );
+
+  test('le boost importé conserve le tour de déclenchement et la durée', () {
+    final first = List<String>.filled(33, '');
+    first[0] = 'attackOnce';
+    first[1] = 'Boost';
+    first[2] = 'turn';
+    first[6] = '1';
+    first[10] = 'attackOnce';
+    first[11] = 'power';
+    first[12] = 'Puissance';
+    first[13] = '0';
+    first[14] = '35';
+    first[19] = 'attackOnce';
+    first[20] = 'heal';
+    first[21] = 'self';
+    first[22] = 'fixed';
+    first[25] = r'$duration';
+    first[26] = r'$frontTurn';
+    first[32] = r'$power%';
+    final second = List<String>.filled(33, '');
+    second[10] = 'attackOnce';
+    second[11] = 'frontTurn';
+    second[12] = 'Tour';
+    second[13] = '1';
+    second[14] = '5';
+    second[17] = 'true';
+    final third = List<String>.filled(33, '');
+    third[10] = 'attackOnce';
+    third[11] = 'duration';
+    third[12] = 'Durée';
+    third[13] = '0';
+    third[14] = '1';
+    third[17] = 'true';
+    final entry = parseAbilitySheet(
+      '$_headers,Boost d’attaque une fois (%)\n${first.join(',')}\n${second.join(',')}\n${third.join(',')}',
+    ).single;
+    final ability = entry.create({'power': 20, 'frontTurn': 3, 'duration': 0});
+    expect(ability.effects.single.kind, Kind.attackOnce);
+    expect(ability.effects.single.value, .2);
+    expect(ability.effects.single.stacks, 3);
+    expect(ability.effects.single.turns, 0);
+  });
+
+  test('la colonne de renvoi remplace le soin de compatibilité', () {
+    final cells = List<String>.filled(33, '');
+    cells[0] = 'reflect';
+    cells[1] = 'Renvoi';
+    cells[2] = 'active';
+    cells[10] = 'reflect';
+    cells[11] = 'power';
+    cells[12] = 'Dégâts renvoyés';
+    cells[13] = '0';
+    cells[14] = '100';
+    cells[19] = 'reflect';
+    cells[20] = 'heal';
+    cells[21] = 'self';
+    cells[22] = 'fixed';
+    cells[32] = r'$power%';
+    final ability = parseAbilitySheet(
+      '$_headers,Renvoi de dégâts (%)\n${cells.join(',')}',
+    ).single.create({'power': 8});
+    expect(ability.effects.single.kind, Kind.reflect);
+    expect(ability.effects.single.value, .08);
+  });
+
+  test(
+    'les extensions silence et première frappe remplacent le soin historique',
+    () {
+      for (final (id, marker, value, kind) in [
+        ('silence', 'oui', '', Kind.silence),
+        ('strongHit', '', r'$power%', Kind.strongHit),
+      ]) {
+        final cells = List<String>.filled(34, '');
+        cells[0] = id;
+        cells[1] = id;
+        cells[2] = 'before';
+        cells[10] = id;
+        cells[11] = 'power';
+        cells[12] = 'Puissance';
+        cells[13] = '0';
+        cells[14] = '1000';
+        cells[19] = id;
+        cells[20] = 'heal';
+        cells[21] = 'self';
+        cells[22] = 'fixed';
+        cells[32] = marker;
+        cells[33] = value;
+        final entry = parseAbilitySheet(
+          '$_headers,Silence,Première frappe (%)\n${cells.join(',')}',
+        ).single;
+        final effect = entry.create({'power': 120}).effects.single;
+        expect(effect.kind, kind);
+        if (kind == Kind.strongHit) expect(effect.value, 1.2);
+      }
+    },
+  );
+
+  test(
     'la colonne facultative de vol de vie remplace le soin de compatibilité',
     () {
       final cells = [
@@ -183,7 +335,7 @@ void main() {
         }),
       );
       addTearDown(store.dispose);
-      expect(store.state.snapshot.abilities, hasLength(59));
+      expect(store.state.snapshot.abilities, hasLength(60));
 
       await store.refresh(
         source:

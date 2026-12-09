@@ -86,8 +86,8 @@ void main() {
   });
 
   test('le catalogue conserve tous les types des captures', () {
-    expect(AbilityType.values, hasLength(59));
-    expect(AbilityType.values.map((type) => type.label).toSet(), hasLength(59));
+    expect(AbilityType.values, hasLength(60));
+    expect(AbilityType.values.map((type) => type.label).toSet(), hasLength(60));
     final pending = AbilityType.familyDamage.create({});
     expect(pending.name, 'Dégâts contre une famille');
     expect(pending.effects, isEmpty);

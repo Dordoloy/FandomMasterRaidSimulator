@@ -53,6 +53,7 @@ class _CatalogAbilityEditorState extends State<_CatalogAbilityEditor> {
       (type.preset?.fields.any((field) => field.key == 'target') ?? false);
 
   bool get showsTargetChoice => type.id == 'openingShield' || choosesStunTarget;
+  bool get showsDurationChoice => type.id == 'attackOnce';
 
   Map<String, String> defaults(
     CatalogAbility selection, [
@@ -133,6 +134,15 @@ class _CatalogAbilityEditorState extends State<_CatalogAbilityEditor> {
                     : {0.0: 'Uniquement soi', 1.0: 'Toute l’équipe'},
                 (selected) => setState(() => targetChoice = selected ?? 0),
               ),
+            if (showsDurationChoice)
+              Choice(
+                'Durée du boost',
+                parseNumber(values['duration'] ?? '') ?? 1.0,
+                {1.0: 'Tour', 0.0: 'Combat'},
+                (selected) => setState(
+                  () => values['duration'] = (selected ?? 1).toString(),
+                ),
+              ),
             if (type.hasEffects &&
                 type.id != 'critical' &&
                 preset.fields.isNotEmpty)
@@ -147,7 +157,8 @@ class _CatalogAbilityEditorState extends State<_CatalogAbilityEditor> {
               builder: (context, constraints) {
                 final fields = [
                   for (final field in preset.fields)
-                    if (!showsTargetChoice || field.key != 'target')
+                    if ((!showsTargetChoice || field.key != 'target') &&
+                        (!showsDurationChoice || field.key != 'duration'))
                       Field(
                         field.min == 0
                             ? '${field.label} · max ${fmt(field.max)}'
